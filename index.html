@@ -24,25 +24,20 @@ body.success{background:#c8f7c5;transition:background .15s}
 /* Top area */
 #top{flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-height:0}
 
-/* Mic button */
-#mic-btn{
-  width:100px;height:100px;border-radius:50%;border:none;
-  background:var(--accent);color:#fff;font-size:40px;
-  cursor:pointer;display:flex;align-items:center;justify-content:center;
-  transition:all .2s;box-shadow:0 4px 12px rgba(0,0,0,.15);
+/* Record button */
+#rec-btn{
+  padding:20px 48px;border-radius:16px;
+  border:2px solid var(--text);background:transparent;
+  color:var(--text);font-size:18px;font-weight:500;
+  cursor:pointer;letter-spacing:0.5px;
+  transition:all .2s;font-family:inherit;
   -webkit-tap-highlight-color:transparent;
 }
-#mic-btn:active{transform:scale(.95)}
-#mic-btn.done{background:#4caf50;font-size:32px}
-#mic-btn.hidden{display:none}
-
-/* Upload btn (mobile) */
-#upload-btn{
-  position:absolute;top:16px;right:16px;
-  width:48px;height:48px;border-radius:12px;border:none;
-  background:var(--card);color:var(--text);font-size:22px;
-  cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.1);
+#rec-btn:active{transform:scale(.97)}
+#rec-btn.done{
+  border-color:#2e7d32;color:#2e7d32;background:rgba(46,125,50,.08);
 }
+#rec-btn.hidden{display:none}
 
 /* Drop overlay */
 #drop-overlay{
@@ -84,19 +79,34 @@ body.success{background:#c8f7c5;transition:background .15s}
 
 /* Entries list */
 #entries{
-  max-height:40dvh;overflow-y:auto;border-top:1px solid var(--border);
-  background:var(--card);
+  border-top:1px solid var(--border);background:var(--card);
 }
+#entries:empty{border-top:none}
 .entry{
   padding:14px 16px;border-bottom:1px solid var(--border);
   cursor:pointer;display:flex;gap:10px;align-items:center;
   -webkit-tap-highlight-color:transparent;
 }
 .entry:active{background:#f0f0f0}
-.entry .icon{font-size:20px;flex-shrink:0}
+.entry .stamp{
+  flex-shrink:0;font-size:10px;font-weight:600;text-transform:uppercase;
+  letter-spacing:0.5px;padding:4px 8px;border-radius:4px;
+  border:1.5px solid;
+}
+.entry .stamp.text{color:#8d6e00;border-color:#8d6e00}
+.entry .stamp.speech{color:#b71c1c;border-color:#b71c1c}
+.entry .stamp.file{color:#1565c0;border-color:#1565c0}
 .entry .info{flex:1;min-width:0}
 .entry .info .preview{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .entry .info .meta{font-size:12px;color:#999;margin-top:2px}
+
+/* Show all toggle */
+#show-all-btn{
+  display:none;padding:10px 16px;text-align:center;
+  font-size:13px;color:#999;cursor:pointer;
+  border-bottom:1px solid var(--border);background:var(--card);
+}
+#show-all-btn:hover{color:var(--text)}
 
 /* Toast */
 #toast{
@@ -125,11 +135,10 @@ body.success{background:#c8f7c5;transition:background .15s}
 </div>
 
 <div id="top">
-  <button id="mic-btn" title="Hold to record">🎤</button>
-  <button id="upload-btn" title="Upload file" onclick="document.getElementById('file-input').click()">📎</button>
-  <input type="file" id="file-input" multiple hidden>
+  <button id="rec-btn">record</button>
 </div>
 
+<div id="show-all-btn" onclick="toggleShowAll()"></div>
 <div id="entries"></div>
 <div id="toast"></div>
 
@@ -138,9 +147,9 @@ const body = document.body;
 const dropOverlay = document.getElementById('drop-overlay');
 const textOverlay = document.getElementById('text-overlay');
 const textInput = document.getElementById('text-input');
-const micBtn = document.getElementById('mic-btn');
-const fileInput = document.getElementById('file-input');
+const recBtn = document.getElementById('rec-btn');
 const entriesEl = document.getElementById('entries');
+const showAllBtn = document.getElementById('show-all-btn');
 const detailOverlay = document.getElementById('detail-overlay');
 const detailTitle = document.getElementById('detail-title');
 const detailBody = document.getElementById('detail-body');
@@ -151,6 +160,11 @@ let recognition = null;
 let speechResult = '';
 let dragCounter = 0;
 
+// Session entries: only entries added during this page visit
+let sessionEntryIds = [];
+let allSessionEntries = [];
+let showingAll = false;
+
 // ---- Toast ----
 function toast(msg, ms=2000) {
   const t = document.getElementById('toast');
@@ -160,20 +174,48 @@ function toast(msg, ms=2000) {
 }
 
 // ---- Entries ----
-async function loadEntries() {
+function renderEntries() {
+  const entries = showingAll ? allSessionEntries : allSessionEntries.slice(0, 3);
+  entriesEl.innerHTML = entries.map(e => {
+    const stampClass = e.type;
+    const stampLabel = e.type === 'speech' ? 'voice' : e.type;
+    return `<div class="entry" onclick="showDetail(${e.id})">
+      <span class="stamp ${stampClass}">${stampLabel}</span>
+      <div class="info">
+        <div class="preview">${esc(e.preview)}</div>
+        <div class="meta">${timeAgo(e.created_at)}</div>
+      </div>
+    </div>`;
+  }).join('');
+
+  if (allSessionEntries.length > 3 && !showingAll) {
+    showAllBtn.textContent = `show all ${allSessionEntries.length} entries`;
+    showAllBtn.style.display = 'block';
+  } else if (showingAll && allSessionEntries.length > 3) {
+    showAllBtn.textContent = 'show less';
+    showAllBtn.style.display = 'block';
+  } else {
+    showAllBtn.style.display = 'none';
+  }
+}
+
+function toggleShowAll() {
+  showingAll = !showingAll;
+  renderEntries();
+}
+
+async function addSessionEntry(id) {
+  sessionEntryIds.push(id);
+  await refreshSessionEntries();
+}
+
+async function refreshSessionEntries() {
+  if (sessionEntryIds.length === 0) return;
   try {
     const res = await fetch('/api/entries');
-    const entries = await res.json();
-    entriesEl.innerHTML = entries.map(e => {
-      const icon = e.type === 'text' ? '📝' : e.type === 'speech' ? '🎤' : '📎';
-      return `<div class="entry" onclick="showDetail(${e.id})">
-        <span class="icon">${icon}</span>
-        <div class="info">
-          <div class="preview">${esc(e.preview)}</div>
-          <div class="meta">${timeAgo(e.created_at)}</div>
-        </div>
-      </div>`;
-    }).join('');
+    const all = await res.json();
+    allSessionEntries = all.filter(e => sessionEntryIds.includes(e.id));
+    renderEntries();
   } catch(e) { console.error(e); }
 }
 
@@ -185,7 +227,6 @@ function esc(s) {
 
 function timeAgo(ts) {
   if (!ts) return '';
-  // SQLite returns "YYYY-MM-DD HH:MM:SS" — treat as UTC
   const d = new Date(ts.replace(' ', 'T') + 'Z');
   if (isNaN(d)) return ts;
   const s = Math.floor((Date.now() - d) / 1000);
@@ -201,13 +242,13 @@ async function showDetail(id) {
   try {
     const res = await fetch(`/api/entry/${id}`);
     const e = await res.json();
-    detailTitle.textContent = e.type === 'file' ? e.filename : (e.type === 'speech' ? 'Speech' : 'Text');
+    detailTitle.textContent = e.type === 'file' ? e.filename : (e.type === 'speech' ? 'Voice' : 'Text');
     if (e.type === 'file') {
       const isImg = (e.mime_type||'').startsWith('image/');
       if (isImg) {
         detailBody.innerHTML = `<img src="${e.content}"><br><a href="${e.content}" download>Download ${esc(e.filename)}</a>`;
       } else {
-        detailBody.innerHTML = `<p>📎 ${esc(e.filename)}</p><p>${esc(e.mime_type)}</p><br><a href="${e.content}" download="${esc(e.filename)}">⬇ Download</a>`;
+        detailBody.innerHTML = `<p>${esc(e.filename)}</p><p>${esc(e.mime_type)}</p><br><a href="${e.content}" download="${esc(e.filename)}">Download</a>`;
       }
     } else {
       detailBody.textContent = e.content;
@@ -235,19 +276,19 @@ async function sendText() {
   const content = textInput.value.trim();
   if (!content) return;
   try {
-    await fetch('/api/capture', {
+    const res = await fetch('/api/capture', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({type:'text', content})
     });
+    const data = await res.json();
     closeText();
     flashSuccess();
-    loadEntries();
+    await addSessionEntry(data.id);
   } catch(e) { toast('Error saving'); }
 }
 
 document.addEventListener('keydown', e => {
-  // Detail overlay open: Esc closes
   if (detailOverlay.classList.contains('visible')) {
     if (e.key === 'Escape') closeDetail();
     return;
@@ -257,16 +298,13 @@ document.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); sendText(); return; }
     return;
   }
-  // Space: toggle recording (desktop)
   if (e.code === 'Space' && !e.repeat && !isTextOpen) {
     e.preventDefault();
     if (!isRecording) startRecording(); else stopRecording();
     return;
   }
-  // Any printable key: open text
   if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
     openText();
-    // The char will be caught by textarea
   }
 });
 
@@ -282,36 +320,32 @@ document.addEventListener('drop', async e => {
   if (files.length) await uploadFiles(files);
 });
 
-fileInput.addEventListener('change', async () => {
-  if (fileInput.files.length) await uploadFiles(fileInput.files);
-  fileInput.value = '';
-});
-
 async function uploadFiles(files) {
   body.classList.add('uploading');
   try {
     for (const file of files) {
       const fd = new FormData();
       fd.append('file', file);
-      await fetch('/api/upload', { method: 'POST', body: fd });
+      const res = await fetch('/api/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      await addSessionEntry(data.id);
     }
     flashSuccess();
-    loadEntries();
   } catch(e) { toast('Upload failed'); }
   body.classList.remove('uploading');
 }
 
 // ---- Speech ----
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (!SpeechRec) micBtn.classList.add('hidden');
+if (!SpeechRec) recBtn.classList.add('hidden');
 
 function startRecording() {
   if (!SpeechRec || isRecording) return;
   isRecording = true;
   speechResult = '';
   body.classList.add('recording');
-  micBtn.innerHTML = '✓';
-  micBtn.classList.add('done');
+  recBtn.textContent = 'done';
+  recBtn.classList.add('done');
   recognition = new SpeechRec();
   recognition.continuous = true;
   recognition.interimResults = true;
@@ -329,38 +363,25 @@ function startRecording() {
       toast('Speech error: ' + e.error);
     }
   };
-  recognition.onend = () => {
-    // Always clean up when recognition ends
-    finishRecording();
-  };
-  try {
-    recognition.start();
-  } catch(e) {
-    console.error(e);
-    resetRecordingUI();
-  }
+  recognition.onend = () => { finishRecording(); };
+  try { recognition.start(); } catch(e) { console.error(e); resetRecordingUI(); }
 }
 
 function stopRecording() {
   if (!isRecording || !recognition) return;
   try { recognition.stop(); } catch(e) {}
-  // onend callback will handle finishRecording
 }
 
 function resetRecordingUI() {
   isRecording = false;
   body.classList.remove('recording');
-  micBtn.innerHTML = '🎤';
-  micBtn.classList.remove('done');
+  recBtn.textContent = 'record';
+  recBtn.classList.remove('done');
   recognition = null;
 }
 
 async function finishRecording() {
-  if (!isRecording) {
-    // Already finished — just ensure UI is clean
-    resetRecordingUI();
-    return;
-  }
+  if (!isRecording) { resetRecordingUI(); return; }
   const text = speechResult.trim();
   resetRecordingUI();
   if (!text) { toast('No speech detected'); return; }
@@ -371,12 +392,13 @@ async function finishRecording() {
       body: JSON.stringify({type:'speech', content: text})
     });
     if (!res.ok) throw new Error('Server error');
+    const data = await res.json();
     flashSuccess();
-    loadEntries();
+    await addSessionEntry(data.id);
   } catch(e) { toast('Error saving speech'); }
 }
 
-micBtn.addEventListener('click', () => {
+recBtn.addEventListener('click', () => {
   if (!isRecording) startRecording(); else stopRecording();
 });
 
@@ -384,9 +406,6 @@ function flashSuccess() {
   body.classList.add('success');
   setTimeout(() => body.classList.remove('success'), 400);
 }
-
-// ---- Init ----
-loadEntries();
 </script>
 </body>
 </html>
