@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>getitout</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#f5f5f5;--text:#222;--card:#fff;--border:#ddd;--accent:#4a90d9}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  background:var(--bg);color:var(--text);
+  min-height:100dvh;display:flex;flex-direction:column;
+  transition:background .3s;
+  overflow:hidden;
+}
+body.recording{background:#ffcccc;animation:pulse-red 1.5s infinite}
+body.uploading{background:#cce0ff;animation:pulse-blue 1.5s infinite}
+body.typing{background:#fff8e1}
+body.success{background:#c8f7c5;transition:background .15s}
+@keyframes pulse-red{0%,100%{background:#ffcccc}50%{background:#ff9999}}
+@keyframes pulse-blue{0%,100%{background:#cce0ff}50%{background:#99c2ff}}
+
+/* Top area */
+#top{flex:1;display:flex;align-items:center;justify-content:center;position:relative;min-height:0}
+
+/* Mic button */
+#mic-btn{
+  width:100px;height:100px;border-radius:50%;border:none;
+  background:var(--accent);color:#fff;font-size:40px;
+  cursor:pointer;display:flex;align-items:center;justify-content:center;
+  transition:all .2s;box-shadow:0 4px 12px rgba(0,0,0,.15);
+  -webkit-tap-highlight-color:transparent;
+}
+#mic-btn:active{transform:scale(.95)}
+#mic-btn.done{background:#4caf50;font-size:32px}
+#mic-btn.hidden{display:none}
+
+/* Upload btn (mobile) */
+#upload-btn{
+  position:absolute;top:16px;right:16px;
+  width:48px;height:48px;border-radius:12px;border:none;
+  background:var(--card);color:var(--text);font-size:22px;
+  cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.1);
+}
+
+/* Drop overlay */
+#drop-overlay{
+  position:fixed;inset:0;background:rgba(74,144,217,.15);
+  border:4px dashed var(--accent);z-index:100;
+  display:none;align-items:center;justify-content:center;
+  font-size:24px;color:var(--accent);font-weight:600;
+}
+#drop-overlay.visible{display:flex}
+
+/* Text overlay */
+#text-overlay{
+  position:fixed;inset:0;background:rgba(255,248,225,.97);z-index:90;
+  display:none;flex-direction:column;padding:16px;
+}
+#text-overlay.visible{display:flex}
+#text-overlay textarea{
+  flex:1;font-size:18px;line-height:1.5;border:none;outline:none;
+  background:transparent;resize:none;font-family:inherit;
+}
+#text-overlay .hint{
+  text-align:center;color:#999;padding:8px;font-size:14px;
+}
+
+/* Entry detail overlay */
+#detail-overlay{
+  position:fixed;inset:0;background:var(--card);z-index:110;
+  display:none;flex-direction:column;overflow:auto;
+}
+#detail-overlay.visible{display:flex}
+#detail-overlay .detail-header{
+  display:flex;align-items:center;padding:16px;border-bottom:1px solid var(--border);
+}
+#detail-overlay .detail-header button{
+  font-size:24px;background:none;border:none;cursor:pointer;margin-right:12px;
+}
+#detail-overlay .detail-body{padding:16px;flex:1;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.6}
+#detail-overlay .detail-body img{max-width:100%;border-radius:8px}
+
+/* Entries list */
+#entries{
+  max-height:40dvh;overflow-y:auto;border-top:1px solid var(--border);
+  background:var(--card);
+}
+.entry{
+  padding:14px 16px;border-bottom:1px solid var(--border);
+  cursor:pointer;display:flex;gap:10px;align-items:center;
+  -webkit-tap-highlight-color:transparent;
+}
+.entry:active{background:#f0f0f0}
+.entry .icon{font-size:20px;flex-shrink:0}
+.entry .info{flex:1;min-width:0}
+.entry .info .preview{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.entry .info .meta{font-size:12px;color:#999;margin-top:2px}
+
+/* Toast */
+#toast{
+  position:fixed;top:20px;left:50%;transform:translateX(-50%);
+  background:#333;color:#fff;padding:10px 20px;border-radius:8px;
+  font-size:14px;z-index:200;display:none;opacity:0;transition:opacity .3s;
+}
+#toast.visible{display:block;opacity:1}
+</style>
+</head>
+<body>
+
+<div id="drop-overlay">Drop file to upload</div>
+
+<div id="text-overlay">
+  <textarea id="text-input" placeholder="Just start typing..."></textarea>
+  <div class="hint">⌘/Ctrl+Enter to send · Esc to cancel</div>
+</div>
+
+<div id="detail-overlay">
+  <div class="detail-header">
+    <button onclick="closeDetail()">✕</button>
+    <span id="detail-title"></span>
+  </div>
+  <div class="detail-body" id="detail-body"></div>
+</div>
+
+<div id="top">
+  <button id="mic-btn" title="Hold to record">🎤</button>
+  <button id="upload-btn" title="Upload file" onclick="document.getElementById('file-input').click()">📎</button>
+  <input type="file" id="file-input" multiple hidden>
+</div>
+
+<div id="entries"></div>
+<div id="toast"></div>
+
+<script>
+const body = document.body;
+const dropOverlay = document.getElementById('drop-overlay');
+const textOverlay = document.getElementById('text-overlay');
+const textInput = document.getElementById('text-input');
+const micBtn = document.getElementById('mic-btn');
+const fileInput = document.getElementById('file-input');
+const entriesEl = document.getElementById('entries');
+const detailOverlay = document.getElementById('detail-overlay');
+const detailTitle = document.getElementById('detail-title');
+const detailBody = document.getElementById('detail-body');
+
+let isTextOpen = false;
+let isRecording = false;
+let recognition = null;
+let speechResult = '';
+let dragCounter = 0;
+
+// ---- Toast ----
+function toast(msg, ms=2000) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('visible');
+  setTimeout(() => t.classList.remove('visible'), ms);
+}
+
+// ---- Entries ----
+async function loadEntries() {
+  try {
+    const res = await fetch('/api/entries');
+    const entries = await res.json();
+    entriesEl.innerHTML = entries.map(e => {
+      const icon = e.type === 'text' ? '📝' : e.type === 'speech' ? '🎤' : '📎';
+      return `<div class="entry" onclick="showDetail(${e.id})">
+        <span class="icon">${icon}</span>
+        <div class="info">
+          <div class="preview">${esc(e.preview)}</div>
+          <div class="meta">${timeAgo(e.created_at)}</div>
+        </div>
+      </div>`;
+    }).join('');
+  } catch(e) { console.error(e); }
+}
+
+function esc(s) {
+  const d = document.createElement('div');
+  d.textContent = s || '';
+  return d.innerHTML;
+}
+
+function timeAgo(ts) {
+  if (!ts) return '';
+  // SQLite returns "YYYY-MM-DD HH:MM:SS" — treat as UTC
+  const d = new Date(ts.replace(' ', 'T') + 'Z');
+  if (isNaN(d)) return ts;
+  const s = Math.floor((Date.now() - d) / 1000);
+  if (s < 0) return 'just now';
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s/60) + 'm ago';
+  if (s < 86400) return Math.floor(s/3600) + 'h ago';
+  return Math.floor(s/86400) + 'd ago';
+}
+
+// ---- Detail ----
+async function showDetail(id) {
+  try {
+    const res = await fetch(`/api/entry/${id}`);
+    const e = await res.json();
+    detailTitle.textContent = e.type === 'file' ? e.filename : (e.type === 'speech' ? 'Speech' : 'Text');
+    if (e.type === 'file') {
+      const isImg = (e.mime_type||'').startsWith('image/');
+      if (isImg) {
+        detailBody.innerHTML = `<img src="${e.content}"><br><a href="${e.content}" download>Download ${esc(e.filename)}</a>`;
+      } else {
+        detailBody.innerHTML = `<p>📎 ${esc(e.filename)}</p><p>${esc(e.mime_type)}</p><br><a href="${e.content}" download="${esc(e.filename)}">⬇ Download</a>`;
+      }
+    } else {
+      detailBody.textContent = e.content;
+    }
+    detailOverlay.classList.add('visible');
+  } catch(e) { toast('Error loading entry'); }
+}
+function closeDetail() { detailOverlay.classList.remove('visible'); }
+
+// ---- Text capture ----
+function openText() {
+  if (isTextOpen || isRecording) return;
+  isTextOpen = true;
+  textOverlay.classList.add('visible');
+  body.classList.add('typing');
+  textInput.focus();
+}
+function closeText() {
+  isTextOpen = false;
+  textOverlay.classList.remove('visible');
+  body.classList.remove('typing');
+  textInput.value = '';
+}
+async function sendText() {
+  const content = textInput.value.trim();
+  if (!content) return;
+  try {
+    await fetch('/api/capture', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({type:'text', content})
+    });
+    closeText();
+    flashSuccess();
+    loadEntries();
+  } catch(e) { toast('Error saving'); }
+}
+
+document.addEventListener('keydown', e => {
+  // Detail overlay open: Esc closes
+  if (detailOverlay.classList.contains('visible')) {
+    if (e.key === 'Escape') closeDetail();
+    return;
+  }
+  if (isTextOpen) {
+    if (e.key === 'Escape') { closeText(); return; }
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); sendText(); return; }
+    return;
+  }
+  // Space: toggle recording (desktop)
+  if (e.code === 'Space' && !e.repeat && !isTextOpen) {
+    e.preventDefault();
+    if (!isRecording) startRecording(); else stopRecording();
+    return;
+  }
+  // Any printable key: open text
+  if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    openText();
+    // The char will be caught by textarea
+  }
+});
+
+// ---- Drag & Drop ----
+document.addEventListener('dragenter', e => { e.preventDefault(); dragCounter++; dropOverlay.classList.add('visible'); });
+document.addEventListener('dragleave', e => { e.preventDefault(); dragCounter--; if(dragCounter<=0){dragCounter=0;dropOverlay.classList.remove('visible');} });
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', async e => {
+  e.preventDefault();
+  dragCounter = 0;
+  dropOverlay.classList.remove('visible');
+  const files = e.dataTransfer.files;
+  if (files.length) await uploadFiles(files);
+});
+
+fileInput.addEventListener('change', async () => {
+  if (fileInput.files.length) await uploadFiles(fileInput.files);
+  fileInput.value = '';
+});
+
+async function uploadFiles(files) {
+  body.classList.add('uploading');
+  try {
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append('file', file);
+      await fetch('/api/upload', { method: 'POST', body: fd });
+    }
+    flashSuccess();
+    loadEntries();
+  } catch(e) { toast('Upload failed'); }
+  body.classList.remove('uploading');
+}
+
+// ---- Speech ----
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SpeechRec) micBtn.classList.add('hidden');
+
+function startRecording() {
+  if (!SpeechRec || isRecording) return;
+  isRecording = true;
+  speechResult = '';
+  body.classList.add('recording');
+  micBtn.innerHTML = '✓';
+  micBtn.classList.add('done');
+  recognition = new SpeechRec();
+  recognition.continuous = true;
+  recognition.interimResults = false;
+  recognition.lang = navigator.language || 'en-US';
+  recognition.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) speechResult += e.results[i][0].transcript + ' ';
+    }
+  };
+  recognition.onerror = e => { console.error(e); stopRecording(); };
+  recognition.onend = () => { if (isRecording) finishRecording(); };
+  recognition.start();
+}
+function stopRecording() {
+  if (!isRecording) return;
+  isRecording = false;
+  if (recognition) recognition.stop();
+}
+async function finishRecording() {
+  isRecording = false;
+  body.classList.remove('recording');
+  micBtn.innerHTML = '🎤';
+  micBtn.classList.remove('done');
+  const text = speechResult.trim();
+  if (!text) { toast('No speech detected'); return; }
+  try {
+    await fetch('/api/capture', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({type:'speech', content: text})
+    });
+    flashSuccess();
+    loadEntries();
+  } catch(e) { toast('Error saving speech'); }
+}
+
+micBtn.addEventListener('click', () => {
+  if (!isRecording) startRecording(); else stopRecording();
+});
+
+function flashSuccess() {
+  body.classList.add('success');
+  setTimeout(() => body.classList.remove('success'), 400);
+}
+
+// ---- Init ----
+loadEntries();
+</script>
+</body>
+</html>
