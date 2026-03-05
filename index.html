@@ -314,35 +314,63 @@ function startRecording() {
   micBtn.classList.add('done');
   recognition = new SpeechRec();
   recognition.continuous = true;
-  recognition.interimResults = false;
+  recognition.interimResults = true;
   recognition.lang = navigator.language || 'en-US';
   recognition.onresult = e => {
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      if (e.results[i].isFinal) speechResult += e.results[i][0].transcript + ' ';
+    let transcript = '';
+    for (let i = 0; i < e.results.length; i++) {
+      transcript += e.results[i][0].transcript;
+    }
+    speechResult = transcript;
+  };
+  recognition.onerror = e => {
+    console.error('Speech error:', e.error);
+    if (e.error !== 'no-speech' && e.error !== 'aborted') {
+      toast('Speech error: ' + e.error);
     }
   };
-  recognition.onerror = e => { console.error(e); stopRecording(); };
-  recognition.onend = () => { if (isRecording) finishRecording(); };
-  recognition.start();
+  recognition.onend = () => {
+    // Always clean up when recognition ends
+    finishRecording();
+  };
+  try {
+    recognition.start();
+  } catch(e) {
+    console.error(e);
+    resetRecordingUI();
+  }
 }
+
 function stopRecording() {
-  if (!isRecording) return;
-  isRecording = false;
-  if (recognition) recognition.stop();
+  if (!isRecording || !recognition) return;
+  try { recognition.stop(); } catch(e) {}
+  // onend callback will handle finishRecording
 }
-async function finishRecording() {
+
+function resetRecordingUI() {
   isRecording = false;
   body.classList.remove('recording');
   micBtn.innerHTML = '🎤';
   micBtn.classList.remove('done');
+  recognition = null;
+}
+
+async function finishRecording() {
+  if (!isRecording) {
+    // Already finished — just ensure UI is clean
+    resetRecordingUI();
+    return;
+  }
   const text = speechResult.trim();
+  resetRecordingUI();
   if (!text) { toast('No speech detected'); return; }
   try {
-    await fetch('/api/capture', {
+    const res = await fetch('/api/capture', {
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body: JSON.stringify({type:'speech', content: text})
     });
+    if (!res.ok) throw new Error('Server error');
     flashSuccess();
     loadEntries();
   } catch(e) { toast('Error saving speech'); }
